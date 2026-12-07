@@ -74,6 +74,12 @@ Enumerated values (`status`, `availability`, `visibility`, element `type`) are u
 | `element.updated` | An element is updated | [Element](#element-object) with `previous_attributes` |
 | `element.deleted` | An element is deleted | [Deleted element](#elementdeleted) |
 | `element.completed` | A member completes an element | [Activity](#activity-object) with an element `context` |
+| `installment.payment_succeeded` | An installment of a course paid in installments is charged | [Payment](#payment-object) with its `installment_plan` |
+| `installment.payment_failed` | The charge of an installment fails | [Payment](#payment-object), unpaid, with its `installment_plan` |
+| `installment.plan_canceled` | An installment plan ends with installments left to pay | [Installment plan](#installment-plan-object) |
+| `installment.plan_completed` | An installment plan is paid in full | [Installment plan](#installment-plan-object) |
+| `purchase.payment_succeeded` | A course bought with a one-time payment is paid | [Payment](#payment-object) |
+| `purchase.payment_failed` | The charge of a one-time course purchase fails | [Payment](#payment-object), unpaid |
 | `xapi.statement.created` | An xAPI statement is recorded | [xAPI statement](#xapistatementcreated) |
 | `app.installed` | An organization installs your extension app | See [Extension app webhooks](/docs/apps/advanced-topics/webhooks) |
 | `app.uninstalled` | An organization uninstalls your extension app | See [Extension app webhooks](/docs/apps/advanced-topics/webhooks) |
@@ -470,6 +476,593 @@ Fires when a member completes an element. The `data` block is an [Activity](#act
 
 The fields after `timestamp` (`status`, `passed`, `score`, `completed_by`, and any type-specific values) depend on the element type.
 
+### Installment Events
+
+#### `installment.payment_succeeded`
+
+Fires when an installment of a course paid in installments is charged, the first one at checkout included. The `data` block is the [Payment](#payment-object). Its `installment` says which installment it paid, and `installment_plan` is the whole [Installment plan](#installment-plan-object) as it stands after the payment: its totals and schedule, with the member and the course as ids since the payment carries them.
+
+```json
+{
+  "id": "WqX3nKp7Lm2vRt9Z",
+  "type": "installment.payment_succeeded",
+  "created_at": "2026-12-03T19:49:50.000000Z",
+  "data": {
+    "id": "gABdZro9ZWm56Q8P",
+    "object": "payment",
+    "created_at": "2026-12-03T19:49:50.000000Z",
+    "paid_at": "2026-12-03T19:49:50.000000Z",
+    "amount": 348.5,
+    "currency": "usd",
+    "status": "PAID",
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2026-12-03T19:40:00.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installment": {
+      "plan": "pG4M8xlW1JDRg1vO",
+      "number": 1,
+      "count": 2
+    },
+    "installment_plan": {
+      "id": "pG4M8xlW1JDRg1vO",
+      "object": "installment_plan",
+      "created_at": "2026-12-02T01:59:34.000000Z",
+      "status": "ACTIVE",
+      "currency": "usd",
+      "count": 2,
+      "interval": "MONTH",
+      "amount": 348.5,
+      "total": 697,
+      "amount_paid": 348.5,
+      "amount_remaining": 348.5,
+      "next_installment_at": "2027-01-03T19:49:44.000000Z",
+      "member": "e7W6kP8wvjd3GRBz",
+      "course": "p5v87ERWKR3dkjyD",
+      "installments": [
+        {
+          "object": "installment",
+          "plan": "pG4M8xlW1JDRg1vO",
+          "number": 1,
+          "count": 2,
+          "status": "PAID",
+          "amount": 348.5,
+          "currency": "usd",
+          "due_at": "2026-12-03T19:49:44.000000Z",
+          "paid_at": "2026-12-03T19:49:50.000000Z",
+          "payment": "gABdZro9ZWm56Q8P",
+          "payment_url": null,
+          "attempt": null
+        },
+        {
+          "object": "installment",
+          "plan": "pG4M8xlW1JDRg1vO",
+          "number": 2,
+          "count": 2,
+          "status": "SCHEDULED",
+          "amount": 348.5,
+          "currency": "usd",
+          "due_at": "2027-01-03T19:49:44.000000Z",
+          "paid_at": null,
+          "payment": null,
+          "payment_url": null,
+          "attempt": null
+        }
+      ]
+    }
+  }
+}
+```
+
+The plan is complete once its last installment is paid: `installment.number` equals `installment.count`, and the plan's `status` is `COMPLETED`.
+
+#### `installment.payment_failed`
+
+Fires when the charge of an installment after the first fails. The first installment is charged at checkout: if that charge fails, the checkout is refused, the member does not join the course and no plan is started, so this event does not fire. Stripe retries the charge on the academy's Stripe retry schedule, and the event fires once per failed attempt. The `data` block is the [Payment](#payment-object), `UNPAID`. `installment` says which installment failed, and `installment_plan` is the plan, `PAST_DUE`: the failed installment carries the `payment_url` where the member can pay it, and `attempt`, which says where the retries stand (`final` is `true` on the last one). The member keeps access to the course.
+
+When a retry succeeds, `installment.payment_succeeded` fires with the same payment, now `PAID`.
+
+```json
+{
+  "id": "Rb7NqL2xVm9KdW4P",
+  "type": "installment.payment_failed",
+  "created_at": "2027-01-03T19:50:02.000000Z",
+  "data": {
+    "id": "Kq2Vb8nXo3RmPz7L",
+    "object": "payment",
+    "created_at": "2027-01-03T19:50:02.000000Z",
+    "paid_at": null,
+    "amount": 348.5,
+    "currency": "usd",
+    "status": "UNPAID",
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2027-01-02T10:12:00.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installment": {
+      "plan": "pG4M8xlW1JDRg1vO",
+      "number": 2,
+      "count": 2
+    },
+    "installment_plan": {
+      "id": "pG4M8xlW1JDRg1vO",
+      "object": "installment_plan",
+      "created_at": "2026-12-02T01:59:34.000000Z",
+      "status": "PAST_DUE",
+      "currency": "usd",
+      "count": 2,
+      "interval": "MONTH",
+      "amount": 348.5,
+      "total": 697,
+      "amount_paid": 348.5,
+      "amount_remaining": 348.5,
+      "next_installment_at": "2027-01-03T19:49:44.000000Z",
+      "member": "e7W6kP8wvjd3GRBz",
+      "course": "p5v87ERWKR3dkjyD",
+      "installments": [
+        {
+          "object": "installment",
+          "plan": "pG4M8xlW1JDRg1vO",
+          "number": 1,
+          "count": 2,
+          "status": "PAID",
+          "amount": 348.5,
+          "currency": "usd",
+          "due_at": "2026-12-03T19:49:44.000000Z",
+          "paid_at": "2026-12-03T19:49:50.000000Z",
+          "payment": "gABdZro9ZWm56Q8P",
+          "payment_url": null,
+          "attempt": null
+        },
+        {
+          "object": "installment",
+          "plan": "pG4M8xlW1JDRg1vO",
+          "number": 2,
+          "count": 2,
+          "status": "PAST_DUE",
+          "amount": 348.5,
+          "currency": "usd",
+          "due_at": "2027-01-03T19:49:44.000000Z",
+          "paid_at": null,
+          "payment": null,
+          "payment_url": "https://invoice.stripe.com/i/acct_1Example/test_YWNjdF8xRXhhbXBsZQ",
+          "attempt": {
+            "count": 1,
+            "next_at": "2027-01-06T19:50:02.000000Z",
+            "final": false
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+#### `installment.plan_started`
+
+Fires once when an installment plan starts: its first installment was paid at checkout. It follows that installment's [`installment.payment_succeeded`](#installmentpayment_succeeded), which carries the same plan. A declined first installment starts no plan: checkout refuses it. The `data` block is the [Installment plan](#installment-plan-object), `ACTIVE`, with its member and course as objects, its first installment `PAID` and the others `SCHEDULED`.
+
+```json
+{
+  "id": "Rt6KpW2mXq9LdV4B",
+  "type": "installment.plan_started",
+  "created_at": "2026-12-03T19:49:50.000000Z",
+  "data": {
+    "id": "pG4M8xlW1JDRg1vO",
+    "object": "installment_plan",
+    "created_at": "2026-12-03T19:49:44.000000Z",
+    "status": "ACTIVE",
+    "currency": "usd",
+    "count": 2,
+    "interval": "MONTH",
+    "amount": 348.5,
+    "total": 697,
+    "amount_paid": 348.5,
+    "amount_remaining": 348.5,
+    "next_installment_at": "2027-01-03T19:49:44.000000Z",
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2026-12-03T19:40:00.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installments": [
+      {
+        "object": "installment",
+        "plan": "pG4M8xlW1JDRg1vO",
+        "number": 1,
+        "count": 2,
+        "status": "PAID",
+        "amount": 348.5,
+        "currency": "usd",
+        "due_at": "2026-12-03T19:49:44.000000Z",
+        "paid_at": "2026-12-03T19:49:50.000000Z",
+        "payment": "gABdZro9ZWm56Q8P",
+        "payment_url": null,
+        "attempt": null
+      },
+      {
+        "object": "installment",
+        "plan": "pG4M8xlW1JDRg1vO",
+        "number": 2,
+        "count": 2,
+        "status": "SCHEDULED",
+        "amount": 348.5,
+        "currency": "usd",
+        "due_at": "2027-01-03T19:49:44.000000Z",
+        "paid_at": null,
+        "payment": null,
+        "payment_url": null,
+        "attempt": null
+      }
+    ]
+  }
+}
+```
+
+#### `installment.plan_canceled`
+
+Fires once when an installment plan ends with installments left to pay: canceled by the academy, or by Stripe once its retries of a failed installment have run out. A plan that ends paid in full fires [`installment.plan_completed`](#installmentplan_completed) instead. The `data` block is the [Installment plan](#installment-plan-object), `CANCELED`, with its member and course as objects. The installments left are `CANCELED` and are not charged. The member keeps access to the course.
+
+```json
+{
+  "id": "Vx3LmQ8pRk2NwB6J",
+  "type": "installment.plan_canceled",
+  "created_at": "2027-01-24T19:50:03.000000Z",
+  "data": {
+    "id": "pG4M8xlW1JDRg1vO",
+    "object": "installment_plan",
+    "created_at": "2026-12-02T01:59:34.000000Z",
+    "status": "CANCELED",
+    "currency": "usd",
+    "count": 2,
+    "interval": "MONTH",
+    "amount": 348.5,
+    "total": 697,
+    "amount_paid": 348.5,
+    "amount_remaining": 348.5,
+    "next_installment_at": null,
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2027-01-20T10:12:00.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installments": [
+      {
+        "object": "installment",
+        "plan": "pG4M8xlW1JDRg1vO",
+        "number": 1,
+        "count": 2,
+        "status": "PAID",
+        "amount": 348.5,
+        "currency": "usd",
+        "due_at": "2026-12-03T19:49:44.000000Z",
+        "paid_at": "2026-12-03T19:49:50.000000Z",
+        "payment": "gABdZro9ZWm56Q8P",
+        "payment_url": null,
+        "attempt": null
+      },
+      {
+        "object": "installment",
+        "plan": "pG4M8xlW1JDRg1vO",
+        "number": 2,
+        "count": 2,
+        "status": "CANCELED",
+        "amount": 348.5,
+        "currency": "usd",
+        "due_at": "2027-01-03T19:49:44.000000Z",
+        "paid_at": null,
+        "payment": null,
+        "payment_url": null,
+        "attempt": null
+      }
+    ]
+  }
+}
+```
+
+#### `installment.plan_completed`
+
+Fires once when an installment plan is paid in full: right after its last installment is paid, when that `installment.payment_succeeded` fires, or when the plan reaches its end with nothing unpaid. The second covers a last installment settled without a charge, from the member's balance or a coupon, which fires no `installment.payment_succeeded`. The `data` block is the [Installment plan](#installment-plan-object), `COMPLETED`, with its member and course as objects and every installment `PAID`.
+
+```json
+{
+  "id": "Wd5HnP2kTq8YxR3M",
+  "type": "installment.plan_completed",
+  "created_at": "2027-01-03T19:49:51.000000Z",
+  "data": {
+    "id": "pG4M8xlW1JDRg1vO",
+    "object": "installment_plan",
+    "created_at": "2026-12-02T01:59:34.000000Z",
+    "status": "COMPLETED",
+    "currency": "usd",
+    "count": 2,
+    "interval": "MONTH",
+    "amount": 348.5,
+    "total": 697,
+    "amount_paid": 697,
+    "amount_remaining": 0,
+    "next_installment_at": null,
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2027-01-02T10:12:00.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installments": [
+      {
+        "object": "installment",
+        "plan": "pG4M8xlW1JDRg1vO",
+        "number": 1,
+        "count": 2,
+        "status": "PAID",
+        "amount": 348.5,
+        "currency": "usd",
+        "due_at": "2026-12-03T19:49:44.000000Z",
+        "paid_at": "2026-12-03T19:49:50.000000Z",
+        "payment": "gABdZro9ZWm56Q8P",
+        "payment_url": null,
+        "attempt": null
+      },
+      {
+        "object": "installment",
+        "plan": "pG4M8xlW1JDRg1vO",
+        "number": 2,
+        "count": 2,
+        "status": "PAID",
+        "amount": 348.5,
+        "currency": "usd",
+        "due_at": "2027-01-03T19:49:44.000000Z",
+        "paid_at": "2027-01-03T19:49:50.000000Z",
+        "payment": "Kq2Vb8nXo3RmPz7L",
+        "payment_url": null,
+        "attempt": null
+      }
+    ]
+  }
+}
+```
+
+### Purchase Events
+
+A course bought with a single payment. A course paid in installments sends the [installment events](#installment-events) instead, so every payment fires exactly one of `purchase.payment_succeeded` and `installment.payment_succeeded`.
+
+#### `purchase.payment_succeeded`
+
+Fires once when a course bought with a one-time payment is paid. The `data` block is the [Payment](#payment-object), `PAID`, with `installment` `null`. The member joins the course, which fires `course.join` too.
+
+```json
+{
+  "id": "Hy4TqN7mWc2RkL9B",
+  "type": "purchase.payment_succeeded",
+  "created_at": "2026-12-04T19:20:31.000000Z",
+  "data": {
+    "id": "Ln5Rw8YzQx2MkV7c",
+    "object": "payment",
+    "created_at": "2026-12-04T19:20:18.000000Z",
+    "paid_at": "2026-12-04T19:20:18.000000Z",
+    "amount": 697,
+    "currency": "usd",
+    "status": "PAID",
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2026-12-04T19:19:02.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installment": null
+  }
+}
+```
+
+#### `purchase.payment_failed`
+
+Fires once when the charge of a one-time course purchase fails, for example a card declined at checkout. The member sees the error at checkout and can try again: each attempt is a payment of its own, so a member who fails twice fires it twice. The `data` block is the [Payment](#payment-object), `UNPAID`, with `installment` `null`. The member does not join the course.
+
+```json
+{
+  "id": "Qm8VxK3pTz6NwR2D",
+  "type": "purchase.payment_failed",
+  "created_at": "2026-12-04T19:18:47.000000Z",
+  "data": {
+    "id": "Bv2Np9LxRk4TmW8q",
+    "object": "payment",
+    "created_at": "2026-12-04T19:18:40.000000Z",
+    "paid_at": null,
+    "amount": 697,
+    "currency": "usd",
+    "status": "UNPAID",
+    "member": {
+      "id": "e7W6kP8wvjd3GRBz",
+      "object": "member",
+      "first_name": "John",
+      "last_name": "Doe",
+      "full_name": "John Doe",
+      "avatar": null,
+      "email": "john@example.com",
+      "is_email_verified": true,
+      "last_seen": "2026-12-04T19:18:02.000000Z"
+    },
+    "course": {
+      "id": "p5v87ERWKR3dkjyD",
+      "object": "course",
+      "created_at": "2026-11-12T00:00:00.000000Z",
+      "name": "Introduction to Development",
+      "status": "PUBLISHED",
+      "cover": null,
+      "availability": "CONTINUOUS",
+      "visibility": "PUBLIC",
+      "start_date": null,
+      "end_date": null,
+      "currency": "usd",
+      "price": 697,
+      "free_label": null,
+      "url": "https://app.teachfloor.com/acme/courses/456",
+      "public_url": "https://app.teachfloor.com/acme/c/456",
+      "join_url": "https://app.teachfloor.com/acme/c/456/join",
+      "content": null,
+      "metadata": {}
+    },
+    "installment": null
+  }
+}
+```
+
 ### xAPI Events
 
 #### `xapi.statement.created`
@@ -648,6 +1241,59 @@ A member's activity on a course or element, used by `course.completed` and `elem
 | `member` | [Member object](#member-object) without `custom_fields`. Replaced by `members`, an array, for group activities |
 | `context` | The [Course](#course-object) or [Element object](#element-object) the activity belongs to |
 | `status`, `passed`, `score`, `completed_by` | Element activities only; further keys depend on the element type |
+
+### Payment Object
+
+A payment a member made for a course, used by the `installment.payment_*` and `purchase.payment_*` events. An installment whose charge failed is one payment, `UNPAID`, until a retry pays it. A one-time purchase is one payment per checkout attempt.
+
+| Field | Description |
+|-------|-------------|
+| `id` | Payment id |
+| `object` | `payment` |
+| `created_at` | When the payment was recorded: for an installment, its first charge attempt |
+| `paid_at` | When it was paid, or `null` |
+| `amount`, `currency` | The amount charged, in the currency's main unit (`348.5` is $348.50) |
+| `status` | `PAID` or `UNPAID` |
+| `member` | [Member object](#member-object) without `custom_fields`: who paid |
+| `course` | [Course object](#course-object) |
+| `installment` | For an installment: `plan` (the [Installment plan](#installment-plan-object) id), `number` and `count`. Otherwise `null` |
+| `installment_plan` | The whole [Installment plan](#installment-plan-object), on the installment events, with its `member` and `course` as ids |
+
+### Installment Object
+
+One installment of an [Installment plan](#installment-plan-object), listed in its `installments`. It has no id of its own: it is identified by `plan` and `number`.
+
+| Field | Description |
+|-------|-------------|
+| `object` | `installment` |
+| `plan` | The id of the [Installment plan](#installment-plan-object) it belongs to |
+| `number`, `count` | Which installment it is, of how many |
+| `status` | `PAID`, `SCHEDULED`, `PAST_DUE` (the next installment of a plan whose last charge failed) or `CANCELED` (left unpaid in a canceled plan) |
+| `amount`, `currency` | The installment's amount, in the currency's main unit (`348.5` is $348.50) |
+| `due_at` | When it is charged |
+| `paid_at` | When it was paid, or `null`. Also `null` on a `PAID` installment settled without a charge, from the member's balance or a coupon |
+| `payment` | The id of the payment that paid it, or `null`. Also `null` on a `PAID` installment settled without a charge |
+| `payment_url` | While `PAST_DUE`: the page where the member can pay it. Otherwise `null` |
+| `attempt` | While `PAST_DUE`: `count` of charge attempts, `next_at` for the next retry, and `final` once no retry is left. Otherwise `null` |
+
+### Installment Plan Object
+
+A course paid in installments.
+
+| Field | Description |
+|-------|-------------|
+| `id` | Installment plan id |
+| `object` | `installment_plan` |
+| `created_at` | When the member started the plan at checkout |
+| `status` | `ACTIVE`, `PAST_DUE` (a charge failed and is being retried), `COMPLETED` (every installment paid) or `CANCELED` (ended with installments left) |
+| `currency` | The plan's currency |
+| `count`, `interval` | How many installments, and how often (`MONTH` or `WEEK`) |
+| `amount` | The amount of one installment |
+| `total`, `amount_paid`, `amount_remaining` | The plan's total, what has been paid and what is left |
+| `next_installment_at` | When the next installment is charged, or `null` once the plan has ended |
+| `member` | [Member object](#member-object) without `custom_fields`. Its id only when the plan is embedded in a [Payment](#payment-object), which carries the object |
+| `course` | [Course object](#course-object). Its id only when the plan is embedded in a [Payment](#payment-object), which carries the object |
+| `installments` | Every [Installment](#installment-object), in order |
 
 ### Deleted objects
 
